@@ -6,13 +6,13 @@ Measured gain for Deadlock is about 8-9% FPS over unpatched GE-Proton; see the u
 
 ## Patches
 
-Rebased onto GE-Proton11-14 (the upstream repository's patches target 11-11 and no longer apply). Applying cleanly with `--fuzz=0` and a syntax-only `gcc` check of the touched files are the only checks done on the rebase; it has not been run or benchmarked.
+Rebased onto GE-Proton11-16 (the upstream repository's patches target 11-11 and no longer apply). Applying cleanly with `--fuzz=0` and a syntax-only `gcc` check of the touched files are the only checks done on the rebase; it has not been run or benchmarked.
 
 | Patch | Applied to | Notes |
 |---|---|---|
 | `patches/wine/0001-ntdll-qpc-rdtsc.patch` | wine | `rdtsc` instead of `rdtscp` for QueryPerformanceCounter. Opt-in with `WINE_QPC_TSC_UNORDERED=1`. The original's persistent clocksource handle is dropped: GE-Proton 11-12 and later read the clocksource only once at start-up. |
 | `patches/wine/0002-ntdll-sync-fast-paths.patch` | wine | Event/semaphore reuse, SRW lock and WaitOnAddress fast paths. |
-| `patches/wine/0003-socket-shm-polling.patch` | wine | Socket event state in wineserver shared memory. Changes the wineserver protocol, so `wineserver` and both `ntdll.so` must be replaced together; the release does. |
+| `patches/wine/0003-socket-shm-polling.patch` | wine | Socket event state in wineserver shared memory. Changes the wineserver protocol, so `wineserver` and both `ntdll.so` must be replaced together; the release does. Receives with a control buffer (`WSARecvMsg`) skip the fast path: since GE-Proton11-15 the server holds the `IP_RECVTOS`/`IP_RECVECN`/`IPV6_RECVTCLASS` options that filter control messages. |
 | `patches/lsteamclient/0001-skip-env-sync-on-callback-polling.patch` | lsteamclient | Skips the per-frame environment scan on callback polling. |
 
 ## Install

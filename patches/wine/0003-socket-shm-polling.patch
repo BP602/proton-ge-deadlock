@@ -1,8 +1,8 @@
 diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
-index ab62555..2e6ca45 100644
+index 0a2656c..17fcd9c 100644
 --- a/dlls/ntdll/unix/file.c
 +++ b/dlls/ntdll/unix/file.c
-@@ -6059,7 +6059,7 @@ static BOOL async_write_proc( void *user, ULONG_PTR *info, unsigned int *status
+@@ -6098,7 +6098,7 @@ static BOOL async_write_proc( void *user, ULONG_PTR *info, unsigned int *status
      return TRUE;
  }
  
@@ -174,10 +174,10 @@ index 83e37bc..463f8f5 100644
                                      !add_fd_to_cache( handle, fd, reply->type,
                                                        reply->access, reply->options ));
 diff --git a/dlls/ntdll/unix/socket.c b/dlls/ntdll/unix/socket.c
-index e4c7458..df9a785 100644
+index 6bdb4a8..0617cd6 100644
 --- a/dlls/ntdll/unix/socket.c
 +++ b/dlls/ntdll/unix/socket.c
-@@ -918,6 +918,88 @@ static BOOL is_icmp_over_dgram( int fd )
+@@ -1027,6 +1027,88 @@ static BOOL is_icmp_over_dgram( int fd )
  #endif
  }
  
@@ -266,13 +266,16 @@ index e4c7458..df9a785 100644
  static NTSTATUS sock_recv( HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void *apc_user, IO_STATUS_BLOCK *io,
                             int fd, struct async_recv_ioctl *async, int force_async )
  {
-@@ -1015,8 +1097,23 @@ static NTSTATUS sock_ioctl_recv( HANDLE handle, HANDLE event, PIO_APC_ROUTINE ap
+@@ -1125,9 +1207,26 @@ static NTSTATUS sock_ioctl_recv( HANDLE handle, HANDLE event, PIO_APC_ROUTINE ap
      async->addr = addr;
      async->addr_len = addr_len;
      async->ret_flags = ret_flags;
 -    async->icmp_over_dgram = is_icmp_over_dgram( fd );
+     async->ctrlrecv_options = 0;
  
-+    if (!force_async && !apc && !apc_user && !(unix_flags & MSG_OOB))
++    /* The server holds the control message options (IP_RECVTOS, IP_RECVECN, ...) and returns
++     * them in the recv_socket reply, so receives with a control buffer go through it. */
++    if (!force_async && !apc && !apc_user && !(unix_flags & MSG_OOB) && !control)
 +    {
 +        sock_shm_t state;
 +
@@ -291,7 +294,7 @@ index e4c7458..df9a785 100644
      return sock_recv( handle, event, apc, apc_user, io, fd, async, force_async );
  }
  
-@@ -1351,6 +1448,39 @@ static NTSTATUS sock_ioctl_send( HANDLE handle, HANDLE event, PIO_APC_ROUTINE ap
+@@ -1538,6 +1637,39 @@ static NTSTATUS sock_ioctl_send( HANDLE handle, HANDLE event, PIO_APC_ROUTINE ap
      async->iov_cursor = 0;
      async->sent_len = 0;
  
@@ -331,7 +334,7 @@ index e4c7458..df9a785 100644
      return sock_send( handle, event, apc, apc_user, io, fd, async, force_async ? SERVER_SOCKET_IO_FORCE_ASYNC : 0 );
  }
  
-@@ -1702,6 +1832,20 @@ NTSTATUS sock_ioctl( HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void *apc
+@@ -1890,6 +2022,20 @@ NTSTATUS sock_ioctl( HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void *apc
                  return status;
              if (needs_close) close( fd );
  
@@ -353,10 +356,10 @@ index e4c7458..df9a785 100644
              {
                  req->handle = wine_server_obj_handle( handle );
 diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
-index 2c16d35..5650137 100644
+index 9bb63ab..f6280ed 100644
 --- a/dlls/ntdll/unix/unix_private.h
 +++ b/dlls/ntdll/unix/unix_private.h
-@@ -258,6 +258,8 @@ extern int get_inproc_alert_fd(void);
+@@ -257,6 +257,8 @@ extern int get_inproc_alert_fd(void);
  extern unsigned int server_wait_for_object( HANDLE handle, BOOL alertable, const LARGE_INTEGER *timeout );
  extern unsigned int server_queue_process_apc( HANDLE process, const union apc_call *call,
                                                union apc_result *result );
@@ -378,10 +381,10 @@ index 4440f7e..e2e911c 100644
          }
          release_object( fd );
 diff --git a/server/file.h b/server/file.h
-index c64ac91..d5fb724 100644
+index b3360a0..577c092 100644
 --- a/server/file.h
 +++ b/server/file.h
-@@ -204,6 +204,7 @@ extern volatile void *alloc_shared_object( mem_size_t shm_size );
+@@ -205,6 +205,7 @@ extern volatile void *alloc_shared_object( mem_size_t shm_size );
  extern void free_shared_object( volatile void *object_shm );
  extern void invalidate_shared_object( volatile void *object_shm );
  extern struct obj_locator get_shared_object_locator( volatile void *object_shm );
@@ -390,7 +393,7 @@ index c64ac91..d5fb724 100644
  #define SHARED_WRITE_BEGIN( object_shm, type )                          \
      do {                                                                \
 diff --git a/server/protocol.def b/server/protocol.def
-index 06f55e0..5fe1fad 100644
+index 6950c53..13a84ec 100644
 --- a/server/protocol.def
 +++ b/server/protocol.def
 @@ -1162,6 +1162,25 @@ typedef volatile struct
@@ -435,7 +438,7 @@ index 06f55e0..5fe1fad 100644
  @END
  enum server_fd_type
  {
-@@ -4575,3 +4596,10 @@ enum fsync_type
+@@ -4588,3 +4609,10 @@ enum fsync_type
  @REQ(release_kept_inproc_sync)
      unsigned int serial;        /* serial given to keep_inproc_sync */
  @END
@@ -447,10 +450,10 @@ index 06f55e0..5fe1fad 100644
 +    unsigned int   events;              /* AFD_POLL_* events to reset */
 +@END
 diff --git a/server/sock.c b/server/sock.c
-index d12afc0..4532584 100644
+index 2102324..ef23371 100644
 --- a/server/sock.c
 +++ b/server/sock.c
-@@ -304,6 +304,7 @@ struct sock
+@@ -305,6 +305,7 @@ struct sock
      unsigned int        reset : 1;   /* did we get a TCP reset? */
      unsigned int        reuseaddr : 1; /* winsock SO_REUSEADDR option value */
      unsigned int        exclusiveaddruse : 1; /* winsock SO_EXCLUSIVEADDRUSE option value */
@@ -458,7 +461,7 @@ index d12afc0..4532584 100644
  };
  
  static int is_tcp_socket( struct sock *sock )
-@@ -827,6 +828,41 @@ void sock_init(void)
+@@ -828,6 +829,41 @@ void sock_init(void)
      }
  }
  
@@ -500,7 +503,7 @@ index d12afc0..4532584 100644
  static void sock_reselect( struct sock *sock )
  {
      int ev = sock_get_poll_events( sock->fd );
-@@ -835,6 +871,7 @@ static void sock_reselect( struct sock *sock )
+@@ -836,6 +872,7 @@ static void sock_reselect( struct sock *sock )
          fprintf(stderr,"sock_reselect(%p): new mask %x\n", sock, ev);
  
      set_fd_events( sock->fd, ev );
@@ -508,7 +511,7 @@ index d12afc0..4532584 100644
  }
  
  static unsigned int afd_poll_flag_to_win32( unsigned int flags )
-@@ -1363,6 +1400,7 @@ static void post_socket_event( struct sock *sock, enum afd_poll_bit event_bit )
+@@ -1364,6 +1401,7 @@ static void post_socket_event( struct sock *sock, enum afd_poll_bit event_bit )
      {
          sock->pending_events |= event;
          sock->reported_events |= event;
@@ -516,7 +519,7 @@ index d12afc0..4532584 100644
  
          if ((sock->mask & event) && sock->event)
              set_event( sock->event );
-@@ -1784,6 +1822,7 @@ static void sock_destroy( struct object *obj )
+@@ -1785,6 +1823,7 @@ static void sock_destroy( struct object *obj )
      free_async_queue( &sock->poll_q );
      if (sock->event) release_object( sock->event );
      if (sock->fd) release_object( sock->fd );
@@ -524,7 +527,7 @@ index d12afc0..4532584 100644
  }
  
  static struct sock *create_socket(void)
-@@ -1837,6 +1876,17 @@ static struct sock *create_socket(void)
+@@ -1839,6 +1878,17 @@ static struct sock *create_socket(void)
      init_async_queue( &sock->poll_q );
      memset( sock->errors, 0, sizeof(sock->errors) );
      list_init( &sock->accept_list );
@@ -542,7 +545,7 @@ index d12afc0..4532584 100644
      return sock;
  }
  
-@@ -2587,7 +2637,7 @@ static struct accept_req *alloc_accept_req( struct sock *sock, struct sock *acce
+@@ -2589,7 +2639,7 @@ static struct accept_req *alloc_accept_req( struct sock *sock, struct sock *acce
      return req;
  }
  
@@ -551,7 +554,7 @@ index d12afc0..4532584 100644
  {
      struct sock *sock = get_fd_user( fd );
      int unix_fd = -1;
-@@ -3764,6 +3814,16 @@ static void sock_ioctl( struct fd *fd, ioctl_code_t code, struct async *async )
+@@ -3866,6 +3916,16 @@ static void sock_ioctl( struct fd *fd, ioctl_code_t code, struct async *async )
      }
  }
  
@@ -568,7 +571,7 @@ index d12afc0..4532584 100644
  static void handle_exclusive_poll(struct poll_req *req)
  {
      unsigned int i;
-@@ -4639,3 +4699,26 @@ DECL_HANDLER(get_udp_endpoints)
+@@ -4742,3 +4802,26 @@ DECL_HANDLER(get_udp_endpoints)
          enum_handles_of_type( &sock_ops, enum_udp_endpoints, &info );
      }
  }
